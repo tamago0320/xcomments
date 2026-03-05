@@ -3,7 +3,6 @@ import google.generativeai as genai
 import requests
 import re
 import json
-import os
 from io import BytesIO
 from PIL import Image
 import concurrent.futures
@@ -22,28 +21,35 @@ hr { border-color: #38444d; }
 </style>
 """, unsafe_allow_html=True)
 
-for key in ["target_post", "generated_comments", "fetched_images"]:
+for key in ["target_post", "generated_comments", "fetched_images", "learning_data"]:
     if key not in st.session_state:
-        st.session_state[key] = "" if key != "fetched_images" else []
+        st.session_state[key] = None if key == "learning_data" else ("" if key != "fetched_images" else [])
 
-LEARNING_FILE = "learning_data.json"
-
-def load_learning_data():
-    if os.path.exists(LEARNING_FILE):
-        try:
-            with open(LEARNING_FILE, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except:
-            pass
+def load_learning_data(api_key, bin_id):
+    if not api_key or not bin_id:
+        return {}
+    try:
+        url = f"https://api.jsonbin.io/v3/b/{bin_id}/latest"
+        headers = {"X-Master-Key": api_key}
+        res = requests.get(url, headers=headers, timeout=5)
+        if res.status_code == 200:
+            return res.json().get("record", {})
+    except:
+        pass
     return {}
 
-def save_learning_data(category, post, comment):
-    data = load_learning_data()
+def save_learning_data(api_key, bin_id, category, post, comment):
+    data = load_learning_data(api_key, bin_id)
     if category not in data:
         data[category] = []
     data[category].append({"post": post, "comment": comment})
-    with open(LEARNING_FILE, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
+    try:
+        url = f"https://api.jsonbin.io/v3/b/{bin_id}"
+        headers = {"X-Master-Key": api_key, "Content-Type": "application/json"}
+        requests.put(url, json=data, headers=headers, timeout=5)
+        return True
+    except:
+        return False
 
 def fetch_single_image(url):
     try:
@@ -87,9 +93,15 @@ def fetch_x_data(url):
 
 st.title("Xコメント作成ツール")
 
-api_key = st.text_input("Gemini API Key", type="password")
+with st.expander("API設定を開く"):
+    gemini_api_key = st.text_input("Gemini API Key", type="password")
+    jsonbin_api_key = st.text_input("JSONBin API Key", type="password")
+    jsonbin_bin_id = st.text_input("JSONBin Bin ID")
 
-past_data = load_learning_data()
+if jsonbin_api_key and jsonbin_bin_id and st.session_state.learning_data is None:
+    st.session_state.learning_data = load_learning_data(jsonbin_api_key, jsonbin_bin_id)
+    
+past_data = st.session_state.learning_data if st.session_state.learning_data else {}
 categories = list(past_data.keys()) if past_data else ["スポーツ", "アニメ", "ビジネス", "日常"]
 
 st.subheader("1 ポスト情報とジャンル設定")
@@ -126,14 +138,14 @@ st.divider()
 
 st.subheader("2 コメントの生成")
 if st.button("バズるコメントを生成"):
-    if api_key and (target_post or st.session_state.fetched_images) and final_category:
+    if gemini_api_key and (target_post or st.session_state.fetched_images) and final_category:
         with st.spinner("思考回路を展開中..."):
-            genai.configure(api_key=api_key)
+            genai.configure(api_key=gemini_api_key)
             model = genai.GenerativeModel("gemini-2.5-flash")
             
             learning_context = ""
             if final_category in past_data and past_data[final_category]:
-                learning_context = "【僕の過去の正解データ】\n以下のポストとコメントの対応傾向を完璧に模倣すること\n"
+                learning_context = "僕の過去の正解データ\n以下のポストとコメントの対応傾向を完璧に模倣すること\n"
                 for item in past_data[final_category][-5:]:
                     learning_context += f"対象ポスト: {item['post']}\n僕のコメント: {item['comment']}\n\n"
             
@@ -141,7 +153,7 @@ if st.button("バズるコメントを生成"):
             あなたは僕の思考回路を完全に再現するクローンだ。
             以下の対象ポストに対して僕がXに投稿するためのコメントをA共感上げ型Bカスタム型1Cカスタム型2の3パターン作成しろ。
             {learning_context}
-            【絶対厳守のルール】
+            絶対厳守のルール
             ・一人称は僕
             ・読点は一切使用しないこと
             ・カギ括弧は一切使用しないこと
@@ -175,8 +187,13 @@ edited_comments = st.text_area("ここで生成結果を編集できるよ", val
 
 my_ideal_comment = st.text_area("自分ならこう作るっていう理想のコメントを登録する", height=100)
 if st.button("このペアを学習データに追加"):
-    if my_ideal_comment and target_post and final_category:
-        save_learning_data(final_category, target_post, my_ideal_comment)
-        st.success(f"ジャンル「{final_category}」の学習データを更新したよ")
+    if my_ideal_comment and target_post and final_category and jsonbin_api_key and jsonbin_bin_id:
+        with st.spinner("クラウドデータベースに学習データを保存中..."):
+            success = save_learning_data(jsonbin_api_key, jsonbin_bin_id, final_category, target_post, my_ideal_comment)
+            if success:
+                st.session_state.learning_data = load_learning_data(jsonbin_api_key, jsonbin_bin_id)
+                st.success(f"ジャンル {final_category} の学習データをクラウドに更新したよ")
+            else:
+                st.error("保存に失敗したよAPIキーやBin IDを確認してほしい")
     else:
-        st.write("対象のポストと理想のコメントとジャンルがすべて必要だよ")
+        st.write("対象のポストと理想のコメントとジャンルとJSONBinのAPI設定がすべて必要だよ")
