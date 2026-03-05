@@ -25,6 +25,10 @@ for key in ["target_post", "generated_comments", "fetched_images", "learning_dat
     if key not in st.session_state:
         st.session_state[key] = None if key == "learning_data" else ("" if key != "fetched_images" else [])
 
+gemini_api_key = st.secrets.get("GEMINI_API_KEY", "")
+jsonbin_api_key = st.secrets.get("JSONBIN_API_KEY", "")
+jsonbin_bin_id = st.secrets.get("JSONBIN_BIN_ID", "")
+
 def load_learning_data(api_key, bin_id):
     if not api_key or not bin_id:
         return {}
@@ -92,11 +96,6 @@ def fetch_x_data(url):
         return "", []
 
 st.title("Xコメント作成ツール")
-
-with st.expander("API設定を開く"):
-    gemini_api_key = st.text_input("Gemini API Key", type="password")
-    jsonbin_api_key = st.text_input("JSONBin API Key", type="password")
-    jsonbin_bin_id = st.text_input("JSONBin Bin ID")
 
 if jsonbin_api_key and jsonbin_bin_id and st.session_state.learning_data is None:
     st.session_state.learning_data = load_learning_data(jsonbin_api_key, jsonbin_bin_id)
@@ -178,7 +177,7 @@ if st.button("バズるコメントを生成"):
             st.session_state.generated_comments = response.text
             st.rerun()
     else:
-        st.write("APIキーとポスト内容を入力してほしい")
+        st.write("設定画面でキーが正しく登録されているか確認してほしい")
 
 st.divider()
 
@@ -196,4 +195,4 @@ if st.button("このペアを学習データに追加"):
             else:
                 st.error("保存に失敗したよAPIキーやBin IDを確認してほしい")
     else:
-        st.write("対象のポストと理想のコメントとジャンルとJSONBinのAPI設定がすべて必要だよ")
+        st.write("対象のポストと理想のコメントとジャンルがすべて必要だよ")
